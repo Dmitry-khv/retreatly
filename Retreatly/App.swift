@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 @main struct RetreatlyApp: App {
@@ -43,16 +44,72 @@ struct Sun: View, Animatable {
     }
 }
 
+enum Gong: String, CaseIterable {
+    case deep, soft, long
+    var title: String {
+        switch self {
+        case .deep: "Глубокий"
+        case .soft: "Мягкий"
+        case .long: "Протяжный"
+        }
+    }
+}
+
 final class Player: ObservableObject {
-    @Published var run: Session?
+    @Published private(set) var run: Session?
+    @Published var soundFailed = false
+    private var boundary = GongBoundary()
+    private var gong: AVAudioPlayer?
+
+    private var loaded: Gong?
+    private var selected: Gong {
+        Gong(rawValue: UserDefaults.standard.string(forKey: "gong") ?? "") ?? .deep
+    }
+
+    func ring(_ choice: Gong? = nil) {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.ambient)
+            let tone = choice ?? selected
+            if loaded != tone {
+                gong?.stop()
+                guard let url = Bundle.main.url(forResource: tone.rawValue, withExtension: "wav") else {
+                    soundFailed = true
+                    return
+                }
+                gong = try AVAudioPlayer(contentsOf: url)
+                loaded = tone
+            }
+            gong?.currentTime = 0
+            soundFailed = gong?.play() != true
+        } catch { soundFailed = true }
+    }
+
+    func start(_ plan: Plan) {
+        gong?.stop()
+        boundary = GongBoundary()
+        let now = Date()
+        run = Session(plan: plan, anchor: now)
+        check(active: true, now: now)
+    }
+
+    func stop() {
+        gong?.stop()
+        run = nil
+    }
+
     func update(skip: Bool) {
         guard var current = run else { return }
         let now = Date()
         if skip { current.skip(now) } else { current.toggle(now) }
-        run = current.elapsed(now) >= current.plan.total ? nil : current
+        if current.paused { gong?.stop() }
+        run = current
+        check(active: true, now: now)
     }
-    func check() {
-        if let run, run.elapsed(Date()) >= run.plan.total { self.run = nil }
+
+    func check(active: Bool, now: Date = Date()) {
+        guard let run else { return }
+        if boundary.shouldRing(run, at: now, active: active) { ring() }
+        if run.elapsed(now) >= run.plan.total { self.run = nil }
     }
 }
 
@@ -60,7 +117,9 @@ struct Screen: View {
     @Environment(\.colorScheme) var theme
     @Environment(\.scenePhase) var phase
     @Environment(\.accessibilityReduceMotion) var reduce
+    @AppStorage("gong") var tone = Gong.deep
     @AppStorage("settings") var stored = "4442"
+    @State private var expanded = false
     @StateObject var player = Player()
     var dark: Bool { theme == .dark }
     var paper: Color { Color(dark ? 0x302019 : 0xFFF0D6) }
@@ -78,15 +137,15 @@ struct Screen: View {
                     if let run = player.run {
                         TimelineView(.periodic(from:run.anchor,by:1)) { _ in
                             practice(run,Date(),geo.size.height)
-                        }
-                    } else { home(geo.size.height) }
+                        }.transition(.opacity)
+                    } else { home(geo.size.height).transition(.opacity) }
                 }.padding(.horizontal,22)
             }.safeAreaInset(edge:.bottom) {
-                if let run = player.run { controls(run) }
+                if let run = player.run { controls(run).transition(.opacity) }
             }
         }.background(paper.ignoresSafeArea()).foregroundStyle(Color(dark ? 0xFFF2DA : 0x40200E))
         .fontDesign(.serif).tint(gold)
-        .onChange(of:phase) { _, state in if state == .active { player.check() } }
+        .onChange(of:phase) { _, state in if state == .active { player.check(active: false) } }
     }
 
     func row(_ i: Int) -> some View {
@@ -139,11 +198,31 @@ struct Screen: View {
             Text("Ретритный час").font(.largeTitle.bold())
             Spacer(minLength:0)
             ForEach(0..<4) { i in row(i) }
-            Text("Пока только текст, без звука").font(.footnote)
+            HStack(spacing: 20) {
+                Menu {
+                    ForEach(Gong.allCases, id: \.self) { item in
+                        Button {
+                            tone = item
+                            player.ring(item)
+                        } label: {
+                            if item == tone { Label(item.title, systemImage: "checkmark") }
+                            else { Text(item.title) }
+                        }
+                    }
+                } label: {
+                    Label(tone.title + " гонг", systemImage: "chevron.down")
+                }
+                Button { player.ring(tone) } label: {
+                    Image(systemName: "speaker.wave.2").frame(width: 44, height: 44)
+                }.accessibilityLabel("Послушать гонг")
+            }.font(.subheadline.bold())
+            if player.soundFailed {
+                Text("Не удалось воспроизвести гонг").font(.footnote)
+            }
             Spacer(minLength:0)
             Text("\(plan.total/60) минут").font(.largeTitle)
             Button {
-                player.run = Session(plan:plan,anchor:Date())
+                withAnimation(.easeInOut(duration: reduce ? 0.2 : 1.2)) { player.start(plan) }
             } label: {
                 Text("Начать практику").font(.title2.bold()).frame(maxWidth:.infinity).padding()
                     .background(button,in:RoundedRectangle(cornerRadius:16)).foregroundStyle(Color(0x351A09))
@@ -155,13 +234,15 @@ struct Screen: View {
         let plan = run.plan
         let t = run.elapsed(now)
         let pos = run.position(now)
-        let remaining = pos?.remaining ?? max(0,-t)
+        let remaining = pos?.remaining ?? 0
         let progress = Double(max(0,t))/Double(plan.total)
         return VStack(spacing:18) {
             if let pos { Text("ЭТАП \(pos.index+1) ИЗ \(plan.stages.count)").tracking(3) }
-            Text(pos?.stage.name ?? (t < 0 ? "Подготовка" : "Завершено")).font(.largeTitle.bold())
+            Text(pos?.stage.name ?? "Завершено").font(.largeTitle.bold())
             Spacer(minLength:0)
-            Sun(progress:progress).animation(reduce || run.paused ? nil : .linear(duration:1),value:progress).foregroundStyle(gold).frame(height:height*0.23)
+            Sun(progress:progress).scaleEffect(reduce || expanded ? 1 : 0.64).onAppear {
+                withAnimation(.easeInOut(duration: 1.2)) { expanded = true }
+            }.onDisappear { expanded = false }.animation(reduce || run.paused ? nil : .linear(duration:1),value:progress).foregroundStyle(gold).frame(height:height*0.23)
             HStack {
                 ForEach(plan.stages.indices,id:\.self) { i in
                     let length = plan.length(plan.stages[i])
@@ -175,12 +256,12 @@ struct Screen: View {
             }
             Spacer(minLength:0)
         }.multilineTextAlignment(.center).padding(.vertical,22).frame(minHeight:max(0,height-120))
-        .onChange(of:t,initial:true) { _,_ in player.check() }
+        .onChange(of:t,initial:true) { _,_ in player.check(active: phase == .active) }
     }
 
     func controls(_ run: Session) -> some View {
         HStack {
-            Button { player.run = nil } label: {
+            Button { player.stop() } label: {
                 Image(systemName:"stop.fill").frame(width:52,height:52).overlay(Circle().stroke())
             }.accessibilityLabel("Остановить")
             Spacer()

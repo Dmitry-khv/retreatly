@@ -61,7 +61,7 @@ struct Plan {
 struct Session {
     let plan: Plan
     var anchor: Date
-    var offset = -10
+    var offset = 0
     var paused = false
     func elapsed(_ date: Date) -> Int {
         min(plan.total, offset + (paused ? 0 : max(0,Int(date.timeIntervalSince(anchor)))))
@@ -73,7 +73,6 @@ struct Session {
     }
     func position(_ date: Date) -> (index: Int, stage: Stage, remaining: Int)? {
         var time = elapsed(date)
-        guard time >= 0 else { return nil }
         for (i,s) in plan.stages.enumerated() {
             let duration = plan.length(s)
             if time < duration { return (i,s,duration-time) }
@@ -82,7 +81,18 @@ struct Session {
         return nil
     }
     mutating func skip(_ date: Date) {
-        offset = elapsed(date) < 0 ? 0 : elapsed(date) + (position(date)?.remaining ?? 0)
+        offset = elapsed(date) + (position(date)?.remaining ?? 0)
         anchor = date
+    }
+}
+
+struct GongBoundary {
+    private var last = -1
+
+    mutating func shouldRing(_ session: Session, at now: Date, active: Bool) -> Bool {
+        let index = session.position(now)?.index ?? session.plan.stages.count
+        guard index != last else { return false }
+        last = index
+        return active && !session.paused
     }
 }
