@@ -1,0 +1,8 @@
+.DS_Store
+DerivedData/
+.build/
+xcuserdata/
+*.xcuserstate
+*.mp3
+retreatly.zip
+Connect-Retreatly.command
