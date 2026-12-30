@@ -69,3 +69,10 @@ for mode in 0...3 {
 }
 
 print("Passed gong checks")
+
+assert(Gong.allCases.compactMap { $0.resource } == ["deep", "soft"])
+assert(Gong.stored("long") == .deep)
+assert(Gong.stored(nil) == .deep)
+assert(Gong.stored("silent").resource == nil)
+for tone in Gong.allCases { assert(Gong.stored(tone.rawValue) == tone) }
+print("Passed gong selection checks")

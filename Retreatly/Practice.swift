@@ -17,7 +17,7 @@ enum Stage: Int, CaseIterable {
             "Почувствуйте всё тело как единое пространство света.",
             "Отпустите образ и понаблюдайте за дыханием."]
         case .inquiry: return [
-            "Закройте глаза, если удобно. Мысленно произнесите «я». Прислушайтесь, откуда прозвучало это слово. Где вы ощущаете себя?",
+            "Мысленно произнесите «я». Прислушайтесь, откуда прозвучало это слово. Где вы ощущаете себя?",
             "Произнесите «я» так же просто, как в словах «я здесь».",
             "Где я?",
             "Если отклик появился в груди или голове, присмотритесь к нему.",
@@ -83,6 +83,23 @@ struct Session {
     mutating func skip(_ date: Date) {
         offset = elapsed(date) + (position(date)?.remaining ?? 0)
         anchor = date
+    }
+}
+
+enum Gong: String, CaseIterable {
+    case deep, soft, silent
+    static func stored(_ value: String?) -> Gong {
+        Gong(rawValue: value ?? "") ?? .deep
+    }
+
+    var resource: String? { self == .silent ? nil : rawValue }
+
+    var title: String {
+        switch self {
+        case .deep: "Глубокий"
+        case .soft: "Мягкий"
+        case .silent: "Без гонга"
+        }
     }
 }
 

@@ -44,17 +44,6 @@ struct Sun: View, Animatable {
     }
 }
 
-enum Gong: String, CaseIterable {
-    case deep, soft, long
-    var title: String {
-        switch self {
-        case .deep: "Глубокий"
-        case .soft: "Мягкий"
-        case .long: "Протяжный"
-        }
-    }
-}
-
 final class Player: ObservableObject {
     @Published private(set) var run: Session?
     @Published var soundFailed = false
@@ -63,16 +52,23 @@ final class Player: ObservableObject {
 
     private var loaded: Gong?
     private var selected: Gong {
-        Gong(rawValue: UserDefaults.standard.string(forKey: "gong") ?? "") ?? .deep
+        Gong.stored(UserDefaults.standard.string(forKey: "gong"))
     }
 
     func ring(_ choice: Gong? = nil) {
+        let tone = choice ?? selected
+        guard let resource = tone.resource else {
+            gong?.stop()
+            soundFailed = false
+            return
+        }
         do {
-            try AVAudioSession.sharedInstance().setCategory(.ambient)
-            let tone = choice ?? selected
+            let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try audio.setActive(true)
             if loaded != tone {
                 gong?.stop()
-                guard let url = Bundle.main.url(forResource: tone.rawValue, withExtension: "wav") else {
+                guard let url = Bundle.main.url(forResource: resource, withExtension: "wav") else {
                     soundFailed = true
                     return
                 }
@@ -117,7 +113,8 @@ struct Screen: View {
     @Environment(\.colorScheme) var theme
     @Environment(\.scenePhase) var phase
     @Environment(\.accessibilityReduceMotion) var reduce
-    @AppStorage("gong") var tone = Gong.deep
+    @AppStorage("gong") private var storedTone = Gong.deep.rawValue
+    private var tone: Gong { Gong.stored(storedTone) }
     @AppStorage("settings") var stored = "4442"
     @State private var expanded = false
     @StateObject var player = Player()
@@ -149,7 +146,7 @@ struct Screen: View {
     }
 
     func row(_ i: Int) -> some View {
-        let labels = i == 3 ? ["Гонг","Вводное","Редкое","Полное"] : ["Выкл.","5","10","15","20"]
+        let labels = i == 3 ? [tone == .silent ? "Тишина" : "Гонг","Вводное","Редкое","Полное"] : ["Выкл.","5","10","15","20"]
         let title = i == 3 ? "Сопровождение" : Stage.allCases[i].name
         let n = values[i]
         let value = labels[n] + (i != 3 && n > 0 ? " мин" : "")
@@ -200,21 +197,26 @@ struct Screen: View {
             ForEach(0..<4) { i in row(i) }
             HStack(spacing: 20) {
                 Menu {
-                    ForEach(Gong.allCases, id: \.self) { item in
-                        Button {
-                            tone = item
-                            player.ring(item)
-                        } label: {
-                            if item == tone { Label(item.title, systemImage: "checkmark") }
-                            else { Text(item.title) }
+                    Picker("Гонг", selection: Binding(
+                        get: { tone },
+                        set: { choice in
+                            storedTone = choice.rawValue
+                            player.ring(choice)
                         }
-                    }
+                    )) {
+                        ForEach(Gong.allCases, id: \.self) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }.pickerStyle(.inline)
                 } label: {
-                    Label(tone.title + " гонг", systemImage: "chevron.down")
+                    Label(tone == .silent ? tone.title : tone.title + " гонг", systemImage: "chevron.down")
+                        .frame(minHeight: 44)
                 }
                 Button { player.ring(tone) } label: {
-                    Image(systemName: "speaker.wave.2").frame(width: 44, height: 44)
-                }.accessibilityLabel("Послушать гонг")
+                    Image(systemName: tone == .silent ? "speaker.slash" : "speaker.wave.2")
+                        .frame(width: 44, height: 44)
+                }.disabled(tone == .silent)
+                    .accessibilityLabel(tone == .silent ? "Гонг выключен" : "Послушать гонг")
             }.font(.subheadline.bold())
             if player.soundFailed {
                 Text("Не удалось воспроизвести гонг").font(.footnote)
